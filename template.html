@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>Fraud model evaluation</title>
+<meta name="claude:search" content="Evaluation dashboard comparing logistic regression and random forest on credit card fraud data. Move the threshold to see confusion matrices and metrics change, with ROC and precision-recall curves and a model card.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:light;--bg:#f3f6f8;--fg:#14232f;--mut:#536674;--card:#fff;--a:#0b6fa4;--b:#b34700;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101a22;--fg:#e8eff4;--mut:#9fb1be;--card:#192732;--a:#55b9ec;--b:#ff9d57}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101a22;--fg:#e8eff4;--mut:#9fb1be;--card:#192732;--a:#55b9ec;--b:#ff9d57}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px}section{background:var(--card);border-radius:8px;padding:16px;margin-bottom:16px;min-width:0}
+h2{font-size:1.1rem;margin:0 0 8px}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:6px 8px;text-align:right}th:first-child{text-align:left}
+.cm td{text-align:center;border:3px solid var(--card)}input{width:100%}svg{width:100%;fill:var(--mut);font-size:11px}small{color:var(--mut)}
+</style></head><body><main>
+<h1>Which fraud model should we ship?</h1>
+<p id="intro"></p>
+<section><label for="t">Alert threshold: <b id="tv"></b></label><input id="t" type="range" min="1" max="99" value="50">
+<button id="reset">Use each model’s validation-tuned threshold</button></section>
+<section class="scroll"><h2>Metrics comparison (test set)</h2><table id="metrics"></table></section>
+<div class="grid" id="cms"></div>
+<div class="grid"><section><h2>ROC curves</h2><svg id="roc"></svg></section><section><h2>Precision-recall curves</h2><svg id="pr"></svg></section></div>
+<section><h2>Recommendation</h2><p id="rec"></p></section>
+<section><h2>Model card</h2>
+<p><b>Intended use:</b> ranking card transactions for fraud review, as a course demonstration. Not for production decisions.</p>
+<p><b>Data:</b> European cardholder transactions over two days in September 2013 (ULB Machine Learning Group). Features V1–V28 are anonymized PCA components, plus Time and Amount. Duplicates removed; stratified 60/20/20 split.</p>
+<p><b>Imbalance handling:</b> class weighting, so no synthetic transactions are created. Weighted scores are not calibrated probabilities.</p>
+<p><b>Limitations:</b> a random split ignores time drift; two days cannot show seasonality; no fairness audit is possible with anonymized features; few test frauds mean small metric gaps may be noise.</p></section>
+</main><script>
+const D=__DATA__,M=Object.entries(D.models),C=['var(--a)','var(--b)'],$=id=>document.getElementById(id);
+const stats=([tn,fp,fn,tp])=>({tn,fp,fn,tp,p:tp+fp?tp/(tp+fp):0,r:tp/(tp+fn),f:2*tp/(2*tp+fp+fn)});
+const name=(n,i)=>`<span style="color:${C[i]}">● ${n}</span>`;
+function draw(tuned){
+ const rows=M.map(([n,m],i)=>{const t=tuned?m.chosen:$('t').value/100;return{n,m,i,t,...stats(m.cm[Math.round(t*100)-1])}});
+ $('tv').textContent=tuned?'validation-tuned':(+$('t').value/100).toFixed(2);
+ $('metrics').innerHTML='<tr><th>Model</th><th>Threshold</th><th>Precision</th><th>Recall</th><th>F1</th><th>ROC-AUC</th><th>PR-AUC</th></tr>'+rows.map(x=>`<tr><th>${name(x.n,x.i)}</th>`+[x.t.toFixed(2),...[x.p,x.r,x.f,x.m.roc_auc,x.m.pr_auc].map(v=>v.toFixed(3))].map(v=>`<td>${v}</td>`).join('')+'</tr>').join('');
+ $('cms').innerHTML=rows.map(x=>{const cell=(v,total,l)=>`<td style="background:color-mix(in srgb,${C[x.i]} ${Math.round(v/total*45)+5}%,transparent)"><b>${v.toLocaleString()}</b><br><small style="color:var(--fg)">${l} (${(100*v/total).toFixed(2)}%)</small></td>`;
+ const g=x.tn+x.fp,f=x.fn+x.tp;return`<section><h2>${name(x.n,x.i)}</h2><table class="cm"><tr><th></th><td>Predicted genuine</td><td>Predicted fraud</td></tr><tr><th>Genuine</th>${cell(x.tn,g,'true negative')}${cell(x.fp,g,'false alarm')}</tr><tr><th>Fraud</th>${cell(x.fn,f,'missed')}${cell(x.tp,f,'caught')}</tr></table><small>Shading is the share of each actual class.</small></section>`}).join('');
+}
+function plot(id,key,xl,yl,diag){
+ const X=v=>40+v*340,Y=v=>260-v*245;let s='';
+ for(const v of [0,.25,.5,.75,1])s+=`<line x1="40" x2="380" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--mut)" opacity=".2"/><text x="8" y="${Y(v)+4}">${v}</text><text x="${X(v)-8}" y="276">${v}</text>`;
+ if(diag)s+=`<line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="var(--mut)" stroke-dasharray="4"/>`;
+ M.forEach(([n,m],i)=>s+=`<polyline fill="none" stroke="${C[i]}" stroke-width="2" points="${m[key].map(p=>X(p[0])+','+Y(p[1])).join(' ')}"/><text x="60" y="${220+i*16}" style="fill:${C[i]}">${n}</text>`);
+ $(id).setAttribute('viewBox','0 0 400 300');$(id).innerHTML=s+`<text x="180" y="294">${xl}</text><text x="40" y="10">${yl}</text>`;
+}
+$('intro').textContent=`Test set: ${D.n_test.toLocaleString()} transactions, ${D.fraud_test} of them fraud (${(100*D.fraud_test/D.n_test).toFixed(2)}%). Approving everything would be ${(100-100*D.fraud_test/D.n_test).toFixed(2)}% accurate and catch nothing.`;
+const [L,F]=M.map(([n,m])=>({...m,...stats(m.cm[Math.round(m.chosen*100)-1])}));
+$('rec').textContent=(F.f>L.f&&F.pr_auc>L.pr_auc)?`Prefer the random forest. At tuned thresholds it catches ${F.tp} frauds with ${F.fp} false alarms; logistic regression catches ${L.tp} with ${L.fp}. Its F1 (${F.f.toFixed(3)} vs ${L.f.toFixed(3)}) and PR-AUC (${F.pr_auc.toFixed(3)} vs ${L.pr_auc.toFixed(3)}) are higher. ROC-AUC (${F.roc_auc.toFixed(3)} vs ${L.roc_auc.toFixed(3)}) is less informative here because the many genuine transactions keep false-positive rates small. Choose logistic regression if explainability matters most, or if tests with real costs show its ranking works better at high recall.`:`The results do not clearly favor the random forest; compare missed fraud and false alarms against their business costs before choosing.`;
+$('t').oninput=()=>draw(false);$('reset').onclick=()=>draw(true);
+plot('roc','roc','False positive rate','True positive rate',true);plot('pr','pr','Recall','Precision',false);draw(true);
+</script></body></html>
